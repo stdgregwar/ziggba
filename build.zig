@@ -90,72 +90,52 @@ pub fn build(std_b: *std.Build) void {
         .root_source_file = b.path("examples/bgAffine/bgAffine.zig"),
         .build_options = .{ .text_charsets = .all },
     });
-    const bgAffine_pal = gba.color.PalettizerNearest.create(
-        b.allocator(),
-        &[_]gba.color.ColorRgba32 {
-            .transparent,
-            .white,
-            .red,
-            .green,
-            .aqua,
-        },
-    ) catch @panic("OOM");
     _ = bgAffine.addConvertImageTiles8BppStep(.{
         .image_path = "examples/bgAffine/tiles.png",
         .output_path = "examples/bgAffine/tiles.bin",
-        .options = .{ .palettizer = bgAffine_pal.pal() },
+        .palettizer = .{ .nearest = .{ .colors = &[_]gba.color.ColorRgba32{
+            .transparent, .white, .red, .green, .aqua,
+        }}},
     });
-    
+
     var jesuMusic = b.addExecutable(.{
         .name = "jesuMusic",
         .root_source_file = b.path("examples/jesuMusic/jesuMusic.zig"),
     });
-    const jesuMusic_pal = gba.color.PalettizerNearest.create(
-        b.allocator(),
-        &[_]gba.color.ColorRgba32 {
-            .transparent,
-            .white,
-            .black,
-        },
-    ) catch @panic("OOM");
     _ = jesuMusic.addConvertImageTiles4BppStep(.{
         .image_path = "examples/jesuMusic/charset.png",
         .output_path = "examples/jesuMusic/charset.bin",
-        .options = .{ .palettizer = jesuMusic_pal.pal() },
+        .palettizer = .{ .nearest = .{ .colors = &[_]gba.color.ColorRgba32{
+            .transparent, .white, .black,
+        }}},
     });
 
     var mode4flip = b.addExecutable(.{
         .name = "mode4flip",
         .root_source_file = b.path("examples/mode4flip/mode4flip.zig"),
     });
-    const mode4flip_pal = gba.color.PalettizerNaive.create(
-        b.allocator(),
-        256,
-    ) catch @panic("OOM");
-    var mode4flip_pal_step = mode4flip.addSaveQuantizedPalettizerPaletteStep(.{
-        .palettizer = mode4flip_pal.pal(),
-        .output_path = "examples/mode4flip/mode4flip.agp",
+    _ = mode4flip.addConvertImageBitmap8BppStep(.{
+        .images = &[_]gba.image.ImagePair{
+            .{ .image_path = "examples/mode4flip/front.bmp", .output_path = "examples/mode4flip/front.agi" },
+            .{ .image_path = "examples/mode4flip/back.bmp",  .output_path = "examples/mode4flip/back.agi"  },
+        },
+        .palettizer = .{ .naive = .{ .max_colors = 256 } },
+        .palette_output_path = "examples/mode4flip/mode4flip.agp",
     });
-    const mode4flip_front_step = mode4flip.addConvertImageBitmap8BppStep(.{
-        .image_path = "examples/mode4flip/front.bmp",
-        .output_path = "examples/mode4flip/front.agi",
-        .options = .{ .palettizer = mode4flip_pal.pal() },
-    });
-    const mode4flip_back_step = mode4flip.addConvertImageBitmap8BppStep(.{
-        .image_path = "examples/mode4flip/back.bmp",
-        .output_path = "examples/mode4flip/back.agi",
-        .options = .{ .palettizer = mode4flip_pal.pal() },
-    });
-    mode4flip_pal_step.step.dependOn(&mode4flip_front_step.step);
-    mode4flip_pal_step.step.dependOn(&mode4flip_back_step.step);
     
     // Run tests with `zig build test`.
     
     const test_math = std_b.addRunArtifact(std_b.addTest(.{
-        .root_source_file = std_b.path("src/gba/math.zig"),
+        .root_module = std_b.createModule(.{
+            .root_source_file = std_b.path("src/gba/math.zig"),
+            .target = std_b.graph.host,
+        }),
     }));
     const test_format = std_b.addRunArtifact(std_b.addTest(.{
-        .root_source_file = std_b.path("src/gba/format.zig"),
+        .root_module = std_b.createModule(.{
+            .root_source_file = std_b.path("src/gba/format.zig"),
+            .target = std_b.graph.host,
+        }),
     }));
 
     const test_step = std_b.step("test", "Run unit tests");

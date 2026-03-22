@@ -76,7 +76,7 @@ const MgbaLogStream = struct {
 
     pub fn outStream(
         self: *MgbaLogStream,
-    ) std.io.Writer(
+    ) std.io.GenericWriter(
         *MgbaLogStream,
         error{BufferTooSmall},
         MgbaLogStream.writerWrite,

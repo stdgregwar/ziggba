@@ -63,7 +63,7 @@ const AgbPrintStream = struct {
 
     pub fn outStream(
         self: *AgbPrintStream,
-    ) std.io.Writer(
+    ) std.io.GenericWriter(
         *AgbPrintStream,
         error{BufferTooSmall},
         AgbPrintStream.writerWrite,

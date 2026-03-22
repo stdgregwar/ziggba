@@ -6,6 +6,55 @@ const ColorQuantizerLinear = @import("color.zig").ColorQuantizerLinear;
 const savePalette = @import("color.zig").savePalette;
 const ColorRgb555 = @import("../gba/color.zig").ColorRgb555;
 
+/// Describes a palettizer configuration suitable for serialization to CLI args
+/// for `gba-asset-converter`. Use this in build step options instead of the
+/// runtime `Palettizer` vtable.
+pub const PalettizerConfig = union(enum) {
+    nearest: struct {
+        colors: []const ColorRgba32,
+    },
+    naive: struct {
+        max_colors: u16 = 256,
+    },
+};
+
+/// Append palettizer CLI args (and optionally --palette-out) to a Run step.
+pub fn addPalettizerArgs(
+    b: *std.Build,
+    run: *std.Build.Step.Run,
+    cfg: PalettizerConfig,
+    palette_out: ?[]const u8,
+) void {
+    run.addArg("--palettizer");
+    switch (cfg) {
+        .nearest => |p| {
+            run.addArg("nearest");
+            if (p.colors.len > 0) {
+                run.addArg("--colors");
+                var buf: [4096]u8 = undefined;
+                var fbs = std.io.fixedBufferStream(&buf);
+                const writer = fbs.writer();
+                for (p.colors, 0..) |c, i| {
+                    if (i > 0) writer.writeByte(',') catch @panic("color buf overflow");
+                    std.fmt.format(writer, "{X:0>6}", .{
+                        (@as(u24, c.r) << 16) | (@as(u24, c.g) << 8) | c.b,
+                    }) catch @panic("color buf overflow");
+                }
+                run.addArg(b.dupe(fbs.getWritten()));
+            }
+        },
+        .naive => |p| {
+            run.addArg("naive");
+            run.addArg("--max-colors");
+            run.addArg(b.fmt("{d}", .{p.max_colors}));
+        },
+    }
+    if (palette_out) |path| {
+        run.addArg("--palette-out");
+        run.addArg(b.pathFromRoot(path));
+    }
+}
+
 /// Result type returned by `colorRgbNearestLinear`.
 const NearestColorResult = struct {
     /// Index of the nearest color to the input.

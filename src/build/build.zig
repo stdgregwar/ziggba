@@ -4,7 +4,11 @@ const std = @import("std");
 
 pub const color = @import("color.zig");
 pub const font = @import("font.zig");
-pub const image = @import("image.zig");
+pub const image = @import("image_bitmap.zig");
+const image_tiles = @import("image_tiles.zig");
+const image_bitmap = @import("image_bitmap.zig");
+
+pub const PalettizerConfig = color.PalettizerConfig;
 
 pub const LoggerInterface = @import("../gba/debug.zig").LoggerInterface;
 pub const CharsetFlags = font.CharsetFlags;
@@ -57,6 +61,7 @@ pub const GbaBuild = struct {
     thumb_target: std.Build.ResolvedTarget,
     optimize_mode: std.builtin.OptimizeMode,
     gdb: bool,
+    converter_exe: ?*std.Build.Step.Compile = null,
     
     pub fn create(b: *std.Build) *GbaBuild {
         const gba_b = b.allocator.create(GbaBuild) catch @panic("OOM");
@@ -86,7 +91,31 @@ pub const GbaBuild = struct {
             .thumb_target = b.resolveTargetQuery(GbaBuild.thumb_target_query),
             .optimize_mode = optimize_mode,
             .gdb = cli_options.gdb,
+            .converter_exe = null,
         };
+    }
+
+    /// Get (or lazily compile) the `gba-asset-converter` host tool.
+    pub fn getConverterExe(self: *GbaBuild) *std.Build.Step.Compile {
+        if (self.converter_exe) |exe| return exe;
+        const zigimg_module = blk: {
+            if (self.ziggba_dep) |dep| {
+                break :blk dep.builder.dependency("zigimg", .{}).module("zigimg");
+            } else {
+                break :blk self.b.dependency("zigimg", .{}).module("zigimg");
+            }
+        };
+        const exe = self.b.addExecutable(.{
+            .name = "gba-asset-converter",
+            .root_module = self.b.createModule(.{
+                .root_source_file = self.ziggbaPath("src/tools/gba_asset_converter/main.zig"),
+                .target = self.b.graph.host,
+                .optimize = .ReleaseFast,
+            }),
+        });
+        exe.root_module.addImport("zigimg", zigimg_module);
+        self.converter_exe = exe;
+        return exe;
     }
     
     /// Get the allocator belonging to the underling `std.Build` instance.
@@ -226,11 +255,14 @@ pub const GbaBuild = struct {
         root_source_file: std.Build.LazyPath,
         build_options: BuildOptions,
     ) *std.Build.Step.Compile {
-        const object = self.b.addObject(.{
-            .name = object_name,
+        const obj_module = self.b.createModule(.{
             .target = self.thumb_target,
             .optimize = self.optimize_mode,
             .root_source_file = root_source_file,
+        });
+        const object = self.b.addObject(.{
+            .name = object_name,
+            .root_module = obj_module,
         });
         self.addFontImports(object.root_module, build_options);
         self.addBuildOptions(object.root_module, build_options);
@@ -315,45 +347,31 @@ pub const GbaBuild = struct {
     }
     
     pub fn addConvertImageTiles4BppStep(
-        self: GbaBuild,
-        options: image.ConvertImageTiles4BppStep.Options,
-    ) *image.ConvertImageTiles4BppStep {
-        return image.ConvertImageTiles4BppStep.create(self.b, options);
+        self: *GbaBuild,
+        options: image_tiles.ConvertImageTiles4BppStep.Options,
+    ) *std.Build.Step.Run {
+        return image_tiles.ConvertImageTiles4BppStep.create(self, options);
     }
-    
+
     pub fn addConvertImageTiles8BppStep(
-        self: GbaBuild,
-        options: image.ConvertImageTiles8BppStep.Options,
-    ) *image.ConvertImageTiles8BppStep {
-        return image.ConvertImageTiles8BppStep.create(self.b, options);
+        self: *GbaBuild,
+        options: image_tiles.ConvertImageTiles8BppStep.Options,
+    ) *std.Build.Step.Run {
+        return image_tiles.ConvertImageTiles8BppStep.create(self, options);
     }
-    
+
     pub fn addConvertImageBitmap8BppStep(
-        self: GbaBuild,
-        options: image.ConvertImageBitmap8BppStep.Options,
-    ) *image.ConvertImageBitmap8BppStep {
-        return image.ConvertImageBitmap8BppStep.create(self.b, options);
+        self: *GbaBuild,
+        options: image_bitmap.ConvertImageBitmap8BppStep.Options,
+    ) *std.Build.Step.Run {
+        return image_bitmap.ConvertImageBitmap8BppStep.create(self, options);
     }
-    
+
     pub fn addConvertImageBitmap16BppStep(
-        self: GbaBuild,
-        options: image.ConvertImageBitmap16BppStep.Options,
-    ) *image.ConvertImageBitmap16BppStep {
-        return image.ConvertImageBitmap16BppStep.create(self.b, options);
-    }
-    
-    pub fn addSavePaletteStep(
-        self: GbaBuild,
-        options: color.SavePaletteStep.Options,
-    ) *color.SavePaletteStep {
-        return color.SavePaletteStep.create(self.b, options);
-    }
-    
-    pub fn addSaveQuantizedPalettizerPaletteStep(
-        self: GbaBuild,
-        options: color.SaveQuantizedPalettizerPaletteStep.Options,
-    ) *color.SaveQuantizedPalettizerPaletteStep {
-        return color.SaveQuantizedPalettizerPaletteStep.create(self.b, options);
+        self: *GbaBuild,
+        options: image_bitmap.ConvertImageBitmap16BppStep.Options,
+    ) *std.Build.Step.Run {
+        return image_bitmap.ConvertImageBitmap16BppStep.create(self, options);
     }
 };
 
@@ -391,78 +409,40 @@ pub const GbaExecutable = struct {
     /// Add a step that the executable depends on.
     pub fn addConvertImageTiles4BppStep(
         self: *GbaExecutable,
-        options: image.ConvertImageTiles4BppStep.Options,
-    ) *image.ConvertImageTiles4BppStep {
-        const step = image.ConvertImageTiles4BppStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
+        options: image_tiles.ConvertImageTiles4BppStep.Options,
+    ) *std.Build.Step.Run {
+        const run = image_tiles.ConvertImageTiles4BppStep.create(self.b, options);
+        self.dependOn(&run.step);
+        return run;
     }
-    
+
     /// Add a step that the executable depends on.
     pub fn addConvertImageTiles8BppStep(
         self: *GbaExecutable,
-        options: image.ConvertImageTiles8BppStep.Options,
-    ) *image.ConvertImageTiles8BppStep {
-        const step = image.ConvertImageTiles8BppStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
+        options: image_tiles.ConvertImageTiles8BppStep.Options,
+    ) *std.Build.Step.Run {
+        const run = image_tiles.ConvertImageTiles8BppStep.create(self.b, options);
+        self.dependOn(&run.step);
+        return run;
     }
-    
+
     /// Add a step that the executable depends on.
     pub fn addConvertImageBitmap8BppStep(
         self: *GbaExecutable,
-        options: image.ConvertImageBitmap8BppStep.Options,
-    ) *image.ConvertImageBitmap8BppStep {
-        const step = image.ConvertImageBitmap8BppStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
+        options: image_bitmap.ConvertImageBitmap8BppStep.Options,
+    ) *std.Build.Step.Run {
+        const run = image_bitmap.ConvertImageBitmap8BppStep.create(self.b, options);
+        self.dependOn(&run.step);
+        return run;
     }
-    
+
     /// Add a step that the executable depends on.
     pub fn addConvertImageBitmap16BppStep(
         self: *GbaExecutable,
-        options: image.ConvertImageBitmap16BppStep.Options,
-    ) *image.ConvertImageBitmap16BppStep {
-        const step = image.ConvertImageBitmap16BppStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
-    }
-    
-    /// Add a step that the executable depends on.
-    pub fn addSavePaletteStep(
-        self: *GbaExecutable,
-        options: color.SavePaletteStep.Options,
-    ) *color.SavePaletteStep {
-        const step = color.SavePaletteStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
-    }
-    
-    /// Add a step that the executable depends on.
-    pub fn addSaveQuantizedPalettizerPaletteStep(
-        self: *GbaExecutable,
-        options: color.SaveQuantizedPalettizerPaletteStep.Options,
-    ) *color.SaveQuantizedPalettizerPaletteStep {
-        const step = color.SaveQuantizedPalettizerPaletteStep.create(
-            self.getOwner(),
-            options,
-        );
-        self.dependOn(&step.step);
-        return step;
+        options: image_bitmap.ConvertImageBitmap16BppStep.Options,
+    ) *std.Build.Step.Run {
+        const run = image_bitmap.ConvertImageBitmap16BppStep.create(self.b, options);
+        self.dependOn(&run.step);
+        return run;
     }
 };
